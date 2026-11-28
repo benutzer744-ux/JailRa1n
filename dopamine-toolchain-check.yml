@@ -2,88 +2,79 @@
 name: Dopamine Toolchain Check
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - jailrain-3.0-dev
-    paths:
-      - ".github/workflows/dopamine-toolchain-check.yml"
-  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
-  check:
+  toolchain-check:
+    name: Check Dopamine Toolchain
     runs-on: macos-latest
 
     steps:
       - name: Checkout JailRa1n
         uses: actions/checkout@v4
 
-      - name: Show Xcode environment
+      - name: Show macOS version
+        run: sw_vers
+
+      - name: Check Xcode
         run: |
           xcodebuild -version
-          swift --version
-          clang --version
+          xcode-select -p
 
-      - name: Install build tools
+      - name: Check Swift
+        run: swift --version
+
+      - name: Check developer tools
         run: |
-          brew update
-          brew install dpkg
-
-          if ! command -v ldid >/dev/null 2>&1; then
-            brew install ldid || echo "ldid unavailable"
-          fi
+          git --version
+          clang --version
+          make --version
+          python3 --version
 
       - name: Clone Dopamine source
         run: |
-          git clone --depth 1 --recurse-submodules \
+          git clone --depth 1 \
             https://github.com/opa334/Dopamine.git \
-            "$RUNNER_TEMP/Dopamine"
+            /tmp/Dopamine
 
-      - name: Check Dopamine submodules
+      - name: Inspect Dopamine repository
         run: |
-          cd "$RUNNER_TEMP/Dopamine"
-          git submodule status --recursive
+          echo "Dopamine repository:"
+          git -C /tmp/Dopamine rev-parse --short HEAD
 
-      - name: Generate toolchain report
-        shell: bash
+          echo "Root files:"
+          ls -la /tmp/Dopamine
+
+          echo "Build-related files:"
+          find /tmp/Dopamine \
+            -maxdepth 3 \
+            -type f \
+            \( -name 'Makefile' \
+            -o -name 'Package.swift' \
+            -o -name 'project.yml' \
+            -o -name '*.xcodeproj' \
+            -o -name '*.xcworkspace' \) \
+            -print
+
+      - name: Check JailRa1n project
         run: |
-          {
-            echo "# JailRa1n 3.0 Toolchain Report"
-            echo
-            echo "## Available tools"
+          echo "JailRa1n project files:"
+          ls -la
 
-            for tool in \
-              git make clang swift xcodebuild \
-              cmake python3 dpkg ldid; do
+          echo "Swift source files:"
+          find JailRa1n -type f -name '*.swift' -print
 
-              if command -v "$tool" >/dev/null 2>&1; then
-                echo "[OK] $tool"
-              else
-                echo "[MISSING] $tool"
-              fi
-            done
+          echo "Project configuration:"
+          test -f project.yml
 
-            echo
-            echo "## Theos"
-
-            if [ -n "${THEOS:-}" ] && [ -d "$THEOS" ]; then
-              echo "[OK] Theos configured"
-            else
-              echo "[INFO] Theos not configured"
-            fi
-
-            echo
-            echo "## Dopamine source"
-            test -d "$RUNNER_TEMP/Dopamine/.git" \
-              && echo "[OK] Source cloned"
-
-            echo
-            echo "No jailbreak binaries were built."
-            echo "No exploits were executed."
-          } | tee toolchain-report.txt
-
-      - name: Upload toolchain report
-        uses: actions/upload-artifact@v4
-        with:
-          name: JailRa1n-Toolchain-Report
-          path: toolchain-report.txt
-          retention-days: 14
+      - name: Check completed
+        run: |
+          echo "Dopamine toolchain inspection completed."
+          echo "No jailbreak was executed."
+          echo "No native jailbreak engine was built."
