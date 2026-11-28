@@ -5,11 +5,17 @@ on:
   push:
     branches:
       - jailrain-3.0-dev
+    paths:
+      - ".github/workflows/dopamine-inspect.yml"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   inspect:
     runs-on: macos-latest
+    timeout-minutes: 15
 
     steps:
       - name: Checkout JailRa1n
@@ -22,31 +28,82 @@ jobs:
             https://github.com/opa334/Dopamine.git \
             "$RUNNER_TEMP/Dopamine"
 
-      - name: Inspect native build structure
+      - name: Inspect source revision and structure
         run: |
           cd "$RUNNER_TEMP/Dopamine"
 
-          echo "=== DOPAMINE COMMIT ==="
+          echo "=== SOURCE REVISION ==="
           git rev-parse HEAD
 
-          echo "=== TOP-LEVEL FILES ==="
-          ls -la
+          echo "=== README ==="
+          cat README.md
+
+          echo "=== LICENSE ==="
+          cat LICENSE.md
+
+          echo "=== SUBMODULES ==="
+          git submodule status
 
           echo "=== SUBMODULE CONFIGURATION ==="
-          if [ -f .gitmodules ]; then
-            cat .gitmodules
-          fi
+          cat .gitmodules
 
-          echo "=== BUILD TOOLS ==="
+      - name: Inspect build requirements
+        run: |
+          cd "$RUNNER_TEMP/Dopamine"
+
+          echo "=== XCODE ==="
           xcodebuild -version
-          command -v make
-          command -v clang
-          command -v swift
 
-          echo "=== BUILD FILES ==="
-          find . -maxdepth 3 \
-            \( -name Makefile \
-            -o -name "*.xcodeproj" \
-            -o -name "*.xcworkspace" \
-            -o -name "*.xcconfig" \) \
-            -print
+          echo "=== AVAILABLE TOOLS ==="
+          for tool in make clang swift xcrun \
+            ldid theos dpkg git python3; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              echo "[FOUND] $tool"
+            else
+              echo "[MISSING] $tool"
+            fi
+          done
+
+          echo "=== ROOT MAKEFILE ==="
+          sed -n '1,180p' Makefile
+
+          echo "=== APPLICATION MAKEFILE ==="
+          sed -n '1,180p' Application/Makefile
+
+          echo "=== BASEBIN MAKEFILE ==="
+          sed -n '1,180p' BaseBin/Makefile
+
+          echo "=== STANDALONE MAKEFILE ==="
+          sed -n '1,180p' Standalone/Makefile
+
+      - name: Inspect iOS deployment settings
+        run: |
+          cd "$RUNNER_TEMP/Dopamine"
+
+          echo "=== IOS BUILD SETTINGS ==="
+          grep -nE \
+            'IPHONEOS_DEPLOYMENT_TARGET|SDKROOT|SUPPORTED_PLATFORMS|TARGETED_DEVICE_FAMILY|SWIFT_VERSION' \
+            Application/Dopamine.xcodeproj/project.pbxproj \
+            | head -100 || true
+
+          echo "=== APP BUILD CONFIGURATIONS ==="
+          xcodebuild -list \
+            -project Application/Dopamine.xcodeproj
+
+      - name: Inspect compatibility documentation
+        run: |
+          cd "$RUNNER_TEMP/Dopamine"
+
+          echo "=== DEVICE AND IOS REFERENCES ==="
+          grep -RInE \
+            --include='*.md' \
+            --include='*.plist' \
+            --include='*.xcconfig' \
+            'iPhone X|iPhone10,3|iPhone10,6|16\.7|A11|supported|compatib' \
+            README.md Application BaseBin \
+            | head -100 || true
+
+          echo "=== INSPECTION COMPLETE ==="
+          echo "No jailbreak code was executed."
+          echo "No bootstrap was installed."
+          echo "No device was modified."
