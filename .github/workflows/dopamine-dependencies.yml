@@ -1,0 +1,205 @@
+
+name: Dopamine Dependency Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - jailrain-3.0-dev
+    paths:
+      - ".github/workflows/dopamine-dependencies.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    name: Inspect Dopamine dependencies
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout JailRa1n
+        uses: actions/checkout@v4
+
+      - name: Show build environment
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          sw_vers
+          xcodebuild -version
+          swift --version
+          git --version
+          make --version | head -1
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Clone Dopamine with submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git clone \
+            --depth 1 \
+            --recurse-submodules \
+            --shallow-submodules \
+            https://github.com/opa334/Dopamine.git \
+            "$RUNNER_TEMP/Dopamine"
+
+          cd "$RUNNER_TEMP/Dopamine"
+
+          git submodule update \
+            --init \
+            --recursive \
+            --depth 1
+
+          echo "Dopamine commit:"
+          git rev-parse HEAD
+
+      - name: Verify Git submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$RUNNER_TEMP/Dopamine"
+
+          git submodule status --recursive \
+            | tee "$RUNNER_TEMP/submodules.txt"
+
+          if grep -Eq '^[-+U]' \
+            "$RUNNER_TEMP/submodules.txt"; then
+            echo "::error::Some submodules are missing or differ from their pinned commits"
+            exit 1
+          fi
+
+          echo "[OK] Submodule status verified"
+
+      - name: Inspect project structure
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$RUNNER_TEMP/Dopamine"
+
+          {
+            echo "=== ROOT DIRECTORY ==="
+            ls -la
+
+            echo
+            echo "=== MAKEFILES ==="
+            find . -name Makefile -print | head -80
+
+            echo
+            echo "=== XCODE PROJECTS ==="
+            find . -name "*.xcodeproj" -print | head -80
+
+            echo
+            echo "=== XCODE WORKSPACES ==="
+            find . -name "*.xcworkspace" -print | head -80
+
+            echo
+            echo "=== BUILD CONFIGURATIONS ==="
+            find . \
+              \( -name "*.mk" \
+              -o -name "*.xcconfig" \) \
+              -print | head -80
+
+          } | tee "$RUNNER_TEMP/structure.txt"
+
+      - name: Inspect build requirements
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$RUNNER_TEMP/Dopamine"
+
+          {
+            echo "=== AVAILABLE TOOLS ==="
+
+            for tool in \
+              git \
+              make \
+              clang \
+              swift \
+              xcodebuild \
+              xcrun \
+              python3 \
+              ldid \
+              dpkg; do
+
+              if command -v "$tool" >/dev/null 2>&1; then
+                echo "[OK] $tool"
+              else
+                echo "[MISSING] $tool"
+              fi
+
+            done
+
+            echo
+            echo "=== THEOS ==="
+
+            if [ -n "${THEOS:-}" ] && [ -d "$THEOS" ]; then
+              echo "[OK] THEOS=$THEOS"
+            else
+              echo "[INFO] Theos not configured"
+            fi
+
+            echo
+            echo "=== ROOT MAKEFILE PREVIEW ==="
+
+            if [ -f Makefile ]; then
+              sed -n '1,160p' Makefile
+            else
+              echo "No root Makefile"
+            fi
+
+          } | tee "$RUNNER_TEMP/requirements.txt"
+
+      - name: Generate dependency report
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p reports
+
+          {
+            echo "JailRa1n 3.0"
+            echo "Dopamine Dependency Report"
+            echo
+            echo "Repository:"
+            echo "https://github.com/opa334/Dopamine"
+            echo
+            echo "Source commit:"
+            git -C "$RUNNER_TEMP/Dopamine" rev-parse HEAD
+
+            echo
+            echo "=== SUBMODULES ==="
+            cat "$RUNNER_TEMP/submodules.txt"
+
+            echo
+            echo "=== PROJECT STRUCTURE ==="
+            cat "$RUNNER_TEMP/structure.txt"
+
+            echo
+            echo "=== BUILD REQUIREMENTS ==="
+            cat "$RUNNER_TEMP/requirements.txt"
+
+            echo
+            echo "=== SAFETY ==="
+            echo "No jailbreak executed."
+            echo "No exploit executed."
+            echo "No device modifications."
+            echo "No jailbreak binaries built."
+
+          } > reports/dopamine-dependencies.txt
+
+          cat reports/dopamine-dependencies.txt
+
+      - name: Upload dependency report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dopamine-Dependencies
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
