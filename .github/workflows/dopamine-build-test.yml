@@ -1,0 +1,103 @@
+
+name: Dopamine Isolated Build Test
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-test:
+    runs-on: macos-latest
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout JailRa1n
+        uses: actions/checkout@v4
+
+      - name: Checkout Dopamine
+        uses: actions/checkout@v4
+        with:
+          repository: opa334/Dopamine
+          path: dopamine-source
+          submodules: recursive
+          persist-credentials: false
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          brew update
+          brew install ldid dpkg
+
+      - name: Verify dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p reports
+          {
+            echo "JailRa1n 3.0 - Build Dependency Test"
+            echo "Dopamine commit:"
+            git -C dopamine-source rev-parse HEAD
+            echo
+            xcodebuild -version
+            echo
+            for tool in git make clang swift xcrun ldid dpkg; do
+              if command -v "$tool" >/dev/null 2>&1; then
+                echo "[FOUND] $tool"
+              else
+                echo "[MISSING] $tool"
+              fi
+            done
+            echo
+            if [ -n "${THEOS:-}" ] && [ -d "$THEOS" ]; then
+              echo "[FOUND] Theos"
+            else
+              echo "[INFO] Theos not configured"
+            fi
+          } | tee reports/dependencies.txt
+
+      - name: Inspect Dopamine build instructions
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo "Dopamine build files:"
+            find dopamine-source -maxdepth 3 -name Makefile -print
+            echo
+            echo "Root Makefile:"
+            sed -n '1,140p' dopamine-source/Makefile
+            echo
+            echo "Application Makefile:"
+            sed -n '1,160p' dopamine-source/Application/Makefile
+          } > reports/build-instructions.txt
+
+      - name: Run isolated build test
+        shell: bash
+        run: |
+          mkdir -p reports
+          set +e
+          (
+            cd dopamine-source
+            make -C Application
+          ) > reports/build.log 2>&1
+          RESULT=$?
+          set -e
+          echo "Build exit code: $RESULT" | tee reports/build-result.txt
+          echo "Build log saved to reports/build.log"
+          if [ "$RESULT" -ne 0 ]; then
+            echo "Build test failed; inspect build.log"
+          else
+            echo "Application build command succeeded"
+          fi
+
+      - name: Upload build reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dopamine-Isolated-Build-Report
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 14
+  
