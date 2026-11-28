@@ -2,6 +2,9 @@
 name: Inspect Dopamine Dependencies
 
 on:
+  push:
+    branches:
+      - jailrain-3.0-dev
   workflow_dispatch:
 
 jobs:
