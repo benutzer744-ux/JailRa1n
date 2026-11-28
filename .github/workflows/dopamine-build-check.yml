@@ -1,0 +1,160 @@
+
+name: Dopamine Build Environment Check
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - jailrain-3.0-dev
+    paths:
+      - ".github/workflows/dopamine-build-check.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-check:
+    name: Check Dopamine build environment
+    runs-on: macos-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout JailRa1n
+        uses: actions/checkout@v4
+
+      - name: Show macOS and Xcode versions
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+
+      - name: Check available tools
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          for tool in git make clang swift xcrun python3 ldid dpkg; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              echo "[OK] $tool"
+            else
+              echo "[MISSING] $tool"
+            fi
+          done
+
+      - name: Install inspection tools
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          brew update
+          brew install ldid dpkg
+
+          echo "Installed tools:"
+          command -v ldid
+          command -v dpkg
+
+      - name: Clone official Dopamine source
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          git clone \
+            --depth 1 \
+            https://github.com/opa334/Dopamine.git \
+            "$RUNNER_TEMP/Dopamine"
+
+          cd "$RUNNER_TEMP/Dopamine"
+
+          echo "Dopamine commit:"
+          git rev-parse HEAD
+
+      - name: Inspect Git submodules
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$RUNNER_TEMP/Dopamine"
+
+          if [ -f .gitmodules ]; then
+            cat .gitmodules
+          else
+            echo "No .gitmodules file found"
+          fi
+
+          git submodule status || true
+
+      - name: Inspect build files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          cd "$RUNNER_TEMP/Dopamine"
+
+          echo "Makefiles:"
+          find . -name Makefile -print | head -50
+
+          echo "Xcode projects:"
+          find . -name "*.xcodeproj" -print | head -50
+
+          echo "Build configuration files:"
+          find . \
+            \( -name "*.mk" -o -name "*.xcconfig" \) \
+            -print | head -50
+
+      - name: Check Theos availability
+        shell: bash
+        run: |
+          if [ -n "${THEOS:-}" ] && [ -d "$THEOS" ]; then
+            echo "[OK] THEOS=$THEOS"
+          else
+            echo "[INFO] Theos is not configured"
+          fi
+
+      - name: Generate environment report
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p reports
+
+          {
+            echo "JailRa1n 3.0"
+            echo "Dopamine Build Environment Report"
+            echo
+            echo "macOS:"
+            sw_vers
+            echo
+            echo "Xcode:"
+            xcodebuild -version
+            echo
+            echo "Dopamine source commit:"
+            git -C "$RUNNER_TEMP/Dopamine" rev-parse HEAD
+            echo
+            echo "Available tools:"
+            for tool in git make clang swift xcrun python3 ldid dpkg; do
+              if command -v "$tool" >/dev/null 2>&1; then
+                echo "[OK] $tool"
+              else
+                echo "[MISSING] $tool"
+              fi
+            done
+            echo
+            echo "Theos:"
+            if [ -n "${THEOS:-}" ] && [ -d "$THEOS" ]; then
+              echo "[OK] Configured"
+            else
+              echo "[INFO] Not configured"
+            fi
+            echo
+            echo "No jailbreak or exploit was executed."
+          } > reports/dopamine-environment.txt
+
+          cat reports/dopamine-environment.txt
+
+      - name: Upload environment report
+        uses: actions/upload-artifact@v4
+        with:
+          name: Dopamine-Build-Environment
+          path: reports/dopamine-environment.txt
+          if-no-files-found: error
+          retention-days: 14
