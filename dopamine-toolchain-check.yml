@@ -1,0 +1,89 @@
+
+name: Dopamine Toolchain Check
+
+on:
+  push:
+    branches:
+      - jailrain-3.0-dev
+    paths:
+      - ".github/workflows/dopamine-toolchain-check.yml"
+  workflow_dispatch:
+
+jobs:
+  check:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout JailRa1n
+        uses: actions/checkout@v4
+
+      - name: Show Xcode environment
+        run: |
+          xcodebuild -version
+          swift --version
+          clang --version
+
+      - name: Install build tools
+        run: |
+          brew update
+          brew install dpkg
+
+          if ! command -v ldid >/dev/null 2>&1; then
+            brew install ldid || echo "ldid unavailable"
+          fi
+
+      - name: Clone Dopamine source
+        run: |
+          git clone --depth 1 --recurse-submodules \
+            https://github.com/opa334/Dopamine.git \
+            "$RUNNER_TEMP/Dopamine"
+
+      - name: Check Dopamine submodules
+        run: |
+          cd "$RUNNER_TEMP/Dopamine"
+          git submodule status --recursive
+
+      - name: Generate toolchain report
+        shell: bash
+        run: |
+          {
+            echo "# JailRa1n 3.0 Toolchain Report"
+            echo
+            echo "## Available tools"
+
+            for tool in \
+              git make clang swift xcodebuild \
+              cmake python3 dpkg ldid; do
+
+              if command -v "$tool" >/dev/null 2>&1; then
+                echo "[OK] $tool"
+              else
+                echo "[MISSING] $tool"
+              fi
+            done
+
+            echo
+            echo "## Theos"
+
+            if [ -n "${THEOS:-}" ] && [ -d "$THEOS" ]; then
+              echo "[OK] Theos configured"
+            else
+              echo "[INFO] Theos not configured"
+            fi
+
+            echo
+            echo "## Dopamine source"
+            test -d "$RUNNER_TEMP/Dopamine/.git" \
+              && echo "[OK] Source cloned"
+
+            echo
+            echo "No jailbreak binaries were built."
+            echo "No exploits were executed."
+          } | tee toolchain-report.txt
+
+      - name: Upload toolchain report
+        uses: actions/upload-artifact@v4
+        with:
+          name: JailRa1n-Toolchain-Report
+          path: toolchain-report.txt
+          retention-days: 14
