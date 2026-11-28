@@ -1,12 +1,9 @@
-
 import Foundation
 import UIKit
 import Darwin
 
-// JailRa1n 3.0 Developer Preview
-// Native Engine Bridge
-// Keine Exploit-Ausführung oder Systemänderung.
-
+/// JailRa1n 1.8: diagnostics and a safe boundary for a future native provider.
+/// This file does not contain or execute a jailbreak exploit.
 struct JRDeviceReport {
     let modelIdentifier: String
     let systemVersion: String
@@ -32,70 +29,43 @@ enum JRNativeEngineError: LocalizedError {
 
 protocol JRNativeJailbreakProvider {
     var identifier: String { get }
-
-    func start(
-        completion: @escaping (Result<Void, Error>) -> Void
-    )
+    func start(completion: @escaping (Result<Void, Error>) -> Void)
 }
 
 final class JRNativeEngineBridge {
     static let shared = JRNativeEngineBridge()
 
-    // Erst nach geprüfter Integration einer
-    // kompatiblen nativen Engine ersetzen.
-    private let provider: (any JRNativeJailbreakProvider)? = nil
+    // Keep nil until a reviewed, compatible native implementation exists.
+    private var provider: JRNativeJailbreakProvider?
 
     private init() {}
 
     func report() -> JRDeviceReport {
         let model = Self.hardwareIdentifier()
         let os = UIDevice.current.systemVersion
-
-        let targetHardware = [
-            "iPhone10,3",
-            "iPhone10,6"
-        ].contains(model)
-
-        let targetOS = [
-            "16.7.15",
-            "16.7.16"
-        ].contains(os)
-
         return JRDeviceReport(
             modelIdentifier: model,
             systemVersion: os,
-            isTargetHardware: targetHardware,
-            isTargetOSFamily: targetOS,
+            isTargetHardware: model == "iPhone10,3" || model == "iPhone10,6",
+            isTargetOSFamily: os == "16.7.15",
             providerAvailable: provider != nil
         )
     }
 
-    func startJailbreak(
-        completion: @escaping (Result<Void, Error>) -> Void
-    ) {
+    func startJailbreak(completion: @escaping (Result<Void, Error>) -> Void) {
         guard let provider = provider else {
-            completion(
-                .failure(
-                    JRNativeEngineError.providerNotIntegrated
-                )
-            )
+            completion(.failure(JRNativeEngineError.providerNotIntegrated))
             return
         }
-
         provider.start(completion: completion)
     }
 
     private static func hardwareIdentifier() -> String {
         var info = utsname()
         uname(&info)
-
         var machine = info.machine
-
         return withUnsafeBytes(of: &machine) { bytes in
-            String(
-                decoding: bytes.prefix(while: { $0 != 0 }),
-                as: UTF8.self
-            )
+            String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
         }
     }
 }
