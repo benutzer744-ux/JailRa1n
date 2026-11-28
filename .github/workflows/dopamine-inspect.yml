@@ -1,0 +1,49 @@
+
+name: Inspect Dopamine Dependencies
+
+on:
+  workflow_dispatch:
+
+jobs:
+  inspect:
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout JailRa1n
+        uses: actions/checkout@v4
+
+      - name: Clone Dopamine source
+        run: |
+          git clone --depth 1 \
+            --branch 3.x \
+            https://github.com/opa334/Dopamine.git \
+            "$RUNNER_TEMP/Dopamine"
+
+      - name: Inspect native build structure
+        run: |
+          cd "$RUNNER_TEMP/Dopamine"
+
+          echo "=== DOPAMINE COMMIT ==="
+          git rev-parse HEAD
+
+          echo "=== TOP-LEVEL FILES ==="
+          ls -la
+
+          echo "=== SUBMODULE CONFIGURATION ==="
+          if [ -f .gitmodules ]; then
+            cat .gitmodules
+          fi
+
+          echo "=== BUILD TOOLS ==="
+          xcodebuild -version
+          command -v make
+          command -v clang
+          command -v swift
+
+          echo "=== BUILD FILES ==="
+          find . -maxdepth 3 \
+            \( -name Makefile \
+            -o -name "*.xcodeproj" \
+            -o -name "*.xcworkspace" \
+            -o -name "*.xcconfig" \) \
+            -print
