@@ -9,24 +9,30 @@ permissions:
 
 jobs:
   dopamine-build:
-    name: Build Dopamine Source
+    name: Build Dopamine 3.x
     runs-on: macos-15
-    timeout-minutes: 60
+    timeout-minutes: 75
+
+    defaults:
+      run:
+        shell: bash
 
     steps:
       - name: Checkout JailRa1n
         uses: actions/checkout@v4
 
-      - name: Show build environment
-        shell: bash
+      - name: Show environment
         run: |
           set -euo pipefail
+
           sw_vers
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Clone official Dopamine source
-        shell: bash
+          echo "Architecture:"
+          uname -m
+
+      - name: Clone Dopamine
         run: |
           set -euo pipefail
 
@@ -37,30 +43,61 @@ jobs:
             https://github.com/opa334/Dopamine.git \
             dopamine-source
 
-          git -C dopamine-source rev-parse HEAD
-          git -C dopamine-source submodule status --recursive
+          git -C dopamine-source rev-parse HEAD \
+            | tee dopamine-commit.txt
+
+          git -C dopamine-source \
+            submodule status --recursive
 
       - name: Install build dependencies
-        shell: bash
         run: |
           set -euo pipefail
 
-          brew install ldid libarchive openssl@3 make
+          brew install \
+            ldid \
+            libarchive \
+            openssl@3 \
+            make \
+            dpkg \
+            pkg-config
 
-          command -v ldid
-          command -v gmake
+          echo "Checking installed tools:"
+
+          for tool in \
+            git \
+            clang \
+            xcodebuild \
+            python3 \
+            ldid \
+            gmake \
+            dpkg-deb \
+            pkg-config; do
+
+            if command -v "$tool" >/dev/null 2>&1; then
+              echo "[OK] $tool"
+            else
+              echo "[MISSING] $tool"
+              exit 1
+            fi
+
+          done
 
           ARCHIVE="$(brew --prefix libarchive)"
-          test -f "$ARCHIVE/include/archive.h"
+          OPENSSL="$(brew --prefix openssl@3)"
 
-          echo "CPPFLAGS=-I$ARCHIVE/include" >> "$GITHUB_ENV"
-          echo "CFLAGS=-I$ARCHIVE/include" >> "$GITHUB_ENV"
-          echo "LDFLAGS=-L$ARCHIVE/lib" >> "$GITHUB_ENV"
-          echo "PKG_CONFIG_PATH=$ARCHIVE/lib/pkgconfig" \
-            >> "$GITHUB_ENV"
+          test -f "$ARCHIVE/include/archive.h"
+          test -f "$OPENSSL/include/openssl/ssl.h"
+
+          {
+            echo "CPPFLAGS=-I${ARCHIVE}/include"
+            echo "CFLAGS=-I${ARCHIVE}/include"
+            echo "LDFLAGS=-L${ARCHIVE}/lib"
+            echo "PKG_CONFIG_PATH=${ARCHIVE}/lib/pkgconfig"
+          } >> "$GITHUB_ENV"
+
+          echo "Dependencies verified."
 
       - name: Install Theos
-        shell: bash
         run: |
           set -euo pipefail
 
@@ -77,22 +114,9 @@ jobs:
 
           echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
 
-          echo "Theos installed."
+          echo "Theos ready."
 
-      - name: Inspect rootlesshooks
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          find dopamine-source \
-            -path '*/rootlesshooks/Makefile' \
-            -print
-
-          test -f "$THEOS/makefiles/common.mk"
-          test -f "$THEOS/makefiles/tweak.mk"
-
-      - name: Configure ChOma CoreFoundation linking
-        shell: bash
+      - name: Configure CoreFoundation workaround
         run: |
           set -euo pipefail
 
@@ -109,7 +133,7 @@ jobs:
           for arg in "$@"; do
             case "$arg" in
               */libchoma.dylib|libchoma.dylib)
-                echo "[ChOma] Adding CoreFoundation"
+                echo "[ChOma] Linking CoreFoundation"
                 exec "$REAL_CLANG" \
                   "$@" -framework CoreFoundation
                 ;;
@@ -123,91 +147,110 @@ jobs:
 
           echo "$TOOL_DIR" >> "$GITHUB_PATH"
 
-      - name: Build official trustcache utility
+      - name: Build trustcache utility
         id: trustcache
-        shell: bash
         run: |
           set -euo pipefail
 
           {
-            echo "Cloning official build dependency"
-
             git clone \
               https://github.com/CRKatri/trustcache.git \
               "$RUNNER_TEMP/trustcache-source"
 
             cd "$RUNNER_TEMP/trustcache-source"
 
-            echo "Trustcache commit:"
+            echo "Trustcache source commit:"
             git rev-parse HEAD
 
-            OPENSSL_PREFIX="$(brew --prefix openssl@3)"
+            OPENSSL="$(brew --prefix openssl@3)"
 
-            export CFLAGS="${CFLAGS:-} -I${OPENSSL_PREFIX}/include -arch arm64"
-            export LDFLAGS="${LDFLAGS:-} -L${OPENSSL_PREFIX}/lib -arch arm64"
+            export CFLAGS="-I${OPENSSL}/include -arch arm64"
+            export LDFLAGS="-L${OPENSSL}/lib -arch arm64"
 
-            echo "Building trustcache:"
             gmake -j2 OPENSSL=1
 
             test -f trustcache
-            chmod +x trustcache
 
-            mkdir -p "$RUNNER_TEMP/dopamine-tools"
-            cp trustcache \
+            install -m 755 trustcache \
               "$RUNNER_TEMP/dopamine-tools/trustcache"
 
-            echo "Checking trustcache:"
-            command -v trustcache
-            file "$RUNNER_TEMP/dopamine-tools/trustcache"
-
-            echo "Trustcache build completed."
+            echo "Trustcache built successfully."
           } 2>&1 | tee "$GITHUB_WORKSPACE/trustcache-build.log"
 
-      - name: Verify trustcache availability
-        shell: bash
+      - name: Verify build tools
         run: |
           set -euo pipefail
 
-          echo "PATH:"
-          echo "$PATH"
+          echo "Checking required tools:"
 
-          echo "trustcache executable:"
-          command -v trustcache
+          for tool in \
+            ldid \
+            gmake \
+            dpkg-deb \
+            trustcache \
+            clang; do
 
-          test -x "$(command -v trustcache)"
+            command -v "$tool"
+          done
 
-          echo "Dopamine trustcache instructions:"
-          grep -n "trustcache" \
-            dopamine-source/BaseBin/Makefile || true
+          echo "Checking Theos:"
+          test -f "$THEOS/makefiles/common.mk"
+          test -f "$THEOS/makefiles/tweak.mk"
 
-          echo "Trustcache is ready for build test."
+          echo "Checking Dopamine:"
+          test -f dopamine-source/Makefile
+          test -f dopamine-source/BaseBin/Makefile
 
-      - name: Attempt Dopamine compilation
+          echo "Checking libarchive:"
+          ARCHIVE="$(brew --prefix libarchive)"
+          test -f "$ARCHIVE/include/archive.h"
+
+          echo "All known prerequisites verified."
+
+      - name: Build Dopamine
         id: compile
         continue-on-error: true
         working-directory: dopamine-source
-        shell: bash
         run: |
           set -o pipefail
 
-          echo "Starting Dopamine build"
+          echo "Starting Dopamine build..."
           echo "THEOS=$THEOS"
-          echo "trustcache=$(command -v trustcache)"
 
           gmake 2>&1 | tee ../dopamine-build.log
 
-      - name: Save build report
+      - name: Inspect generated files
         if: always()
-        shell: bash
+        run: |
+          {
+            echo "Generated build files"
+            echo "====================="
+
+            if [ -d dopamine-source ]; then
+              find dopamine-source \
+                -type f \
+                \( -name '*.dylib' \
+                -o -name '*.deb' \
+                -o -name '*.tipa' \
+                -o -name '*.tc' \) \
+                -print | head -100
+            fi
+          } > generated-files.txt
+
+          cat generated-files.txt
+
+      - name: Create build report
+        if: always()
         run: |
           {
             echo "Dopamine Source Build Report"
             echo "============================"
-            echo "Source: opa334/Dopamine"
-            echo "Branch: 3.x"
+            echo
+            echo "Repository: opa334/Dopamine"
+            echo "Requested branch: 3.x"
             echo "Runner: macos-15"
-            echo "Compilation outcome: ${{ steps.compile.outcome }}"
-            echo "Trustcache step: ${{ steps.trustcache.outcome }}"
+            echo "Compilation: ${{ steps.compile.outcome }}"
+            echo "Trustcache: ${{ steps.trustcache.outcome }}"
             echo
 
             if [ -d dopamine-source/.git ]; then
@@ -216,9 +259,14 @@ jobs:
             fi
 
             echo
-            echo "Tool availability:"
+            echo "Build tools:"
 
-            for tool in ldid gmake trustcache; do
+            for tool in \
+              ldid \
+              gmake \
+              dpkg-deb \
+              trustcache; do
+
               if command -v "$tool" >/dev/null 2>&1; then
                 echo "[OK] $tool"
               else
@@ -228,6 +276,7 @@ jobs:
 
             echo
             echo "Theos:"
+
             if [ -n "${THEOS:-}" ] && \
                [ -f "$THEOS/makefiles/common.mk" ]; then
               echo "[OK] Theos"
@@ -239,25 +288,33 @@ jobs:
             echo "No jailbreak was performed."
             echo "No iPhone was modified."
             echo "No JailRa1n engine was integrated."
+
           } > dopamine-build-report.txt
 
           cat dopamine-build-report.txt
 
-      - name: Upload build logs
+      - name: Upload diagnostic logs
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: dopamine-source-build-report
+          name: dopamine-build-diagnostics
           path: |
             dopamine-build.log
             dopamine-build-report.txt
+            dopamine-commit.txt
             trustcache-build.log
+            generated-files.txt
           if-no-files-found: warn
           retention-days: 14
 
-      - name: Report compilation result
-        if: steps.compile.outcome == 'failure'
-        shell: bash
+      - name: Final build status
+        if: always()
         run: |
-          echo "::error::Dopamine compilation failed."
-          exit 1
+          if [ "${{ steps.compile.outcome }}" != "success" ]; then
+            echo "::error::Dopamine build did not succeed."
+            echo "Download dopamine-build-diagnostics."
+            exit 1
+          fi
+
+          echo "Dopamine make command succeeded."
+          echo "Review generated files before using them."
