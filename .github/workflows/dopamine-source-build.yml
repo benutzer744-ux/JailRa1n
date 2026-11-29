@@ -11,7 +11,7 @@ jobs:
   dopamine-build:
     name: Build Dopamine Source
     runs-on: macos-15
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout JailRa1n
@@ -48,11 +48,11 @@ jobs:
           echo "Dopamine commit:"
           git rev-parse HEAD
 
-          echo "Repository contents:"
-          ls -la
-
           echo "Submodules:"
           git submodule status --recursive
+
+          echo "Repository contents:"
+          ls -la
 
           echo "Makefile:"
           test -f Makefile
@@ -64,12 +64,7 @@ jobs:
           set -euo pipefail
 
           for tool in git make clang xcodebuild python3; do
-            if command -v "$tool" >/dev/null 2>&1; then
-              echo "[OK] $tool"
-            else
-              echo "[MISSING] $tool"
-              exit 1
-            fi
+            command -v "$tool"
           done
 
       - name: Install Dopamine build dependencies
@@ -79,21 +74,14 @@ jobs:
 
           brew install ldid libarchive
 
-          echo "Checking ldid:"
           command -v ldid
 
-          echo "Checking libarchive:"
           LIBARCHIVE_PREFIX="$(brew --prefix libarchive)"
 
           test -f "$LIBARCHIVE_PREFIX/include/archive.h"
+          test -f "$LIBARCHIVE_PREFIX/lib/libarchive.dylib"
 
-          echo "libarchive header:"
-          ls -l "$LIBARCHIVE_PREFIX/include/archive.h"
-
-          echo "libarchive library:"
-          ls -l "$LIBARCHIVE_PREFIX/lib/libarchive.dylib"
-
-          echo "Dependencies installed successfully."
+          echo "ldid and libarchive installed."
 
       - name: Configure libarchive paths
         shell: bash
@@ -114,7 +102,43 @@ jobs:
           echo "PKG_CONFIG_PATH=${LIBARCHIVE_PREFIX}/lib/pkgconfig" \
             >> "$GITHUB_ENV"
 
-          echo "libarchive paths configured."
+      - name: Install Theos
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          THEOS_DIR="$RUNNER_TEMP/theos"
+
+          git clone \
+            --depth 1 \
+            --recurse-submodules \
+            https://github.com/theos/theos.git \
+            "$THEOS_DIR"
+
+          echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
+
+          echo "Checking Theos Makefiles:"
+          test -f "$THEOS_DIR/makefiles/common.mk"
+          test -f "$THEOS_DIR/makefiles/tweak.mk"
+
+          ls -l "$THEOS_DIR/makefiles/common.mk"
+          ls -l "$THEOS_DIR/makefiles/tweak.mk"
+
+          echo "Theos installed successfully."
+
+      - name: Inspect rootlesshooks requirements
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "rootlesshooks Makefile:"
+          cat dopamine-source/rootlesshooks/Makefile
+
+          echo "Theos location:"
+          echo "$THEOS"
+
+          echo "Theos Makefiles:"
+          ls "$THEOS/makefiles"
 
       - name: Configure ChOma CoreFoundation linking
         shell: bash
@@ -124,7 +148,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/dopamine-tools"
 
           REAL_CLANG="$(xcrun --find clang)"
-
           echo "REAL_CLANG=$REAL_CLANG" >> "$GITHUB_ENV"
 
           cat > "$RUNNER_TEMP/dopamine-tools/clang" <<'EOF'
@@ -134,7 +157,7 @@ jobs:
           for arg in "$@"; do
             case "$arg" in
               */libchoma.dylib|libchoma.dylib)
-                echo "[ChOma] Adding CoreFoundation framework"
+                echo "[ChOma] Adding CoreFoundation"
                 exec "$REAL_CLANG" \
                   "$@" \
                   -framework CoreFoundation
@@ -149,8 +172,6 @@ jobs:
 
           echo "$RUNNER_TEMP/dopamine-tools" >> "$GITHUB_PATH"
 
-          echo "CoreFoundation linker workaround configured."
-
       - name: Attempt Dopamine compilation
         id: compile
         continue-on-error: true
@@ -159,10 +180,9 @@ jobs:
         run: |
           set -o pipefail
 
-          echo "Using clang:"
-          command -v clang
+          echo "Dopamine build starting..."
+          echo "THEOS=$THEOS"
 
-          echo "Starting Dopamine compilation:"
           make 2>&1 | tee ../dopamine-build.log
 
       - name: Save build report
@@ -194,14 +214,23 @@ jobs:
             echo
             echo "libarchive:"
             if command -v brew >/dev/null 2>&1; then
-              LIBARCHIVE_PREFIX="$(brew --prefix libarchive 2>/dev/null || true)"
+              PREFIX="$(brew --prefix libarchive 2>/dev/null || true)"
 
-              if [ -n "$LIBARCHIVE_PREFIX" ] && \
-                 [ -f "$LIBARCHIVE_PREFIX/include/archive.h" ]; then
+              if [ -f "$PREFIX/include/archive.h" ]; then
                 echo "[OK] archive.h found"
               else
                 echo "[MISSING] archive.h"
               fi
+            fi
+
+            echo
+            echo "Theos:"
+            if [ -n "${THEOS:-}" ] && \
+               [ -f "$THEOS/makefiles/common.mk" ] && \
+               [ -f "$THEOS/makefiles/tweak.mk" ]; then
+              echo "[OK] Theos Makefiles found"
+            else
+              echo "[MISSING] Theos Makefiles"
             fi
 
             echo
@@ -215,7 +244,7 @@ jobs:
             echo
             echo "No jailbreak was performed."
             echo "No iPhone was modified."
-            echo "No native JailRa1n engine was integrated."
+            echo "No JailRa1n engine was integrated."
           } > dopamine-build-report.txt
 
           cat dopamine-build-report.txt
