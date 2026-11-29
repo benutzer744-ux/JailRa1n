@@ -81,7 +81,7 @@ jobs:
           test -f "$LIBARCHIVE_PREFIX/include/archive.h"
           test -f "$LIBARCHIVE_PREFIX/lib/libarchive.dylib"
 
-          echo "ldid and libarchive installed."
+          echo "Dependencies installed."
 
       - name: Configure libarchive paths
         shell: bash
@@ -117,12 +117,8 @@ jobs:
 
           echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
 
-          echo "Checking Theos Makefiles:"
           test -f "$THEOS_DIR/makefiles/common.mk"
           test -f "$THEOS_DIR/makefiles/tweak.mk"
-
-          ls -l "$THEOS_DIR/makefiles/common.mk"
-          ls -l "$THEOS_DIR/makefiles/tweak.mk"
 
           echo "Theos installed successfully."
 
@@ -131,14 +127,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          echo "rootlesshooks Makefile:"
-          cat dopamine-source/rootlesshooks/Makefile
-
           echo "Theos location:"
           echo "$THEOS"
 
-          echo "Theos Makefiles:"
-          ls "$THEOS/makefiles"
+          echo "Checking Theos Makefiles:"
+          test -f "$THEOS/makefiles/common.mk"
+          test -f "$THEOS/makefiles/tweak.mk"
+
+          echo "Searching for rootlesshooks Makefile:"
+          find dopamine-source \
+            -path '*/rootlesshooks/Makefile' \
+            -print
+
+          echo "Inspection completed."
 
       - name: Configure ChOma CoreFoundation linking
         shell: bash
@@ -171,6 +172,8 @@ jobs:
           chmod +x "$RUNNER_TEMP/dopamine-tools/clang"
 
           echo "$RUNNER_TEMP/dopamine-tools" >> "$GITHUB_PATH"
+
+          echo "CoreFoundation workaround configured."
 
       - name: Attempt Dopamine compilation
         id: compile
