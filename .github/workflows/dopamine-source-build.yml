@@ -18,14 +18,20 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Show build environment
+        shell: bash
         run: |
+          set -euo pipefail
+
           sw_vers
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
           make --version || true
 
       - name: Clone official Dopamine source
+        shell: bash
         run: |
+          set -euo pipefail
+
           git clone \
             --branch 3.x \
             --single-branch \
@@ -35,7 +41,10 @@ jobs:
 
       - name: Inspect Dopamine source
         working-directory: dopamine-source
+        shell: bash
         run: |
+          set -euo pipefail
+
           echo "Dopamine commit:"
           git rev-parse HEAD
 
@@ -46,34 +55,66 @@ jobs:
           git submodule status --recursive
 
           echo "Makefile:"
-          if [ -f Makefile ]; then
-            cat Makefile
-          else
-            echo "No Makefile found"
-            exit 1
-          fi
+          test -f Makefile
+          cat Makefile
 
       - name: Check build tools
+        shell: bash
         run: |
+          set -euo pipefail
+
           for tool in git make clang xcodebuild; do
             if command -v "$tool" >/dev/null 2>&1; then
               echo "[OK] $tool"
             else
               echo "[MISSING] $tool"
+              exit 1
             fi
           done
 
-      - name: Install ldid
+      - name: Install Dopamine build dependencies
         shell: bash
         run: |
           set -euo pipefail
 
-          brew install ldid
+          brew install ldid libarchive
 
-          echo "Checking ldid installation:"
+          echo "Checking ldid:"
           command -v ldid
 
-          echo "ldid installed successfully."
+          echo "Checking libarchive:"
+          LIBARCHIVE_PREFIX="$(brew --prefix libarchive)"
+
+          test -f "$LIBARCHIVE_PREFIX/include/archive.h"
+
+          echo "libarchive header:"
+          ls -l "$LIBARCHIVE_PREFIX/include/archive.h"
+
+          echo "libarchive library:"
+          ls -l "$LIBARCHIVE_PREFIX/lib/libarchive.dylib"
+
+          echo "Dependencies installed successfully."
+
+      - name: Configure libarchive paths
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          LIBARCHIVE_PREFIX="$(brew --prefix libarchive)"
+
+          echo "CPPFLAGS=-I${LIBARCHIVE_PREFIX}/include" \
+            >> "$GITHUB_ENV"
+
+          echo "CFLAGS=-I${LIBARCHIVE_PREFIX}/include" \
+            >> "$GITHUB_ENV"
+
+          echo "LDFLAGS=-L${LIBARCHIVE_PREFIX}/lib" \
+            >> "$GITHUB_ENV"
+
+          echo "PKG_CONFIG_PATH=${LIBARCHIVE_PREFIX}/lib/pkgconfig" \
+            >> "$GITHUB_ENV"
+
+          echo "libarchive build paths configured."
 
       - name: Attempt Dopamine compilation
         id: compile
@@ -82,6 +123,7 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
+
           make 2>&1 | tee ../dopamine-build.log
 
       - name: Save build report
@@ -111,6 +153,19 @@ jobs:
             fi
 
             echo
+            echo "libarchive:"
+            if command -v brew >/dev/null 2>&1; then
+              LIBARCHIVE_PREFIX="$(brew --prefix libarchive 2>/dev/null || true)"
+
+              if [ -n "$LIBARCHIVE_PREFIX" ] && \
+                 [ -f "$LIBARCHIVE_PREFIX/include/archive.h" ]; then
+                echo "[OK] archive.h found"
+              else
+                echo "[MISSING] archive.h"
+              fi
+            fi
+
+            echo
             echo "No jailbreak was performed."
             echo "No iPhone was modified."
             echo "No native JailRa1n engine was integrated."
@@ -131,6 +186,7 @@ jobs:
 
       - name: Report compilation result
         if: steps.compile.outcome == 'failure'
+        shell: bash
         run: |
           echo "::error::Dopamine compilation failed."
           echo "Check dopamine-build.log for details."
