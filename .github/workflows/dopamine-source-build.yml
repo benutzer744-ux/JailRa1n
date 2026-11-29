@@ -11,7 +11,7 @@ jobs:
   dopamine-build:
     name: Build Dopamine Source
     runs-on: macos-15
-    timeout-minutes: 30
+    timeout-minutes: 45
 
     steps:
       - name: Checkout JailRa1n
@@ -63,28 +63,60 @@ jobs:
             fi
           done
 
+      - name: Install ldid
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          brew install ldid
+
+          echo "Checking ldid installation:"
+          command -v ldid
+
+          echo "ldid installed successfully."
+
       - name: Attempt Dopamine compilation
         id: compile
         continue-on-error: true
         working-directory: dopamine-source
+        shell: bash
         run: |
           set -o pipefail
           make 2>&1 | tee ../dopamine-build.log
 
       - name: Save build report
         if: always()
+        shell: bash
         run: |
           {
-            echo "Dopamine source build report"
+            echo "Dopamine Source Build Report"
             echo "============================"
+            echo "Source: opa334/Dopamine"
             echo "Branch: 3.x"
-            echo "Compilation outcome: ${{ steps.compile.outcome }}"
             echo "Runner: macos-15"
-            echo ""
-            echo "This is a source build test only."
+            echo "Compilation outcome: ${{ steps.compile.outcome }}"
+            echo
+
+            if [ -d dopamine-source/.git ]; then
+              echo "Dopamine commit:"
+              git -C dopamine-source rev-parse HEAD
+            fi
+
+            echo
+            echo "ldid:"
+            if command -v ldid >/dev/null 2>&1; then
+              echo "[OK] Installed"
+            else
+              echo "[MISSING]"
+            fi
+
+            echo
             echo "No jailbreak was performed."
+            echo "No iPhone was modified."
             echo "No native JailRa1n engine was integrated."
           } > dopamine-build-report.txt
+
+          cat dopamine-build-report.txt
 
       - name: Upload build logs
         if: always()
@@ -95,10 +127,11 @@ jobs:
             dopamine-build.log
             dopamine-build-report.txt
           if-no-files-found: warn
+          retention-days: 14
 
       - name: Report compilation result
         if: steps.compile.outcome == 'failure'
         run: |
           echo "::error::Dopamine compilation failed."
-          echo "Download the build report for details."
+          echo "Check dopamine-build.log for details."
           exit 1
