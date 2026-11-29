@@ -63,7 +63,7 @@ jobs:
         run: |
           set -euo pipefail
 
-          for tool in git make clang xcodebuild; do
+          for tool in git make clang xcodebuild python3; do
             if command -v "$tool" >/dev/null 2>&1; then
               echo "[OK] $tool"
             else
@@ -114,7 +114,42 @@ jobs:
           echo "PKG_CONFIG_PATH=${LIBARCHIVE_PREFIX}/lib/pkgconfig" \
             >> "$GITHUB_ENV"
 
-          echo "libarchive build paths configured."
+          echo "libarchive paths configured."
+
+      - name: Configure ChOma CoreFoundation linking
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          mkdir -p "$RUNNER_TEMP/dopamine-tools"
+
+          REAL_CLANG="$(xcrun --find clang)"
+
+          echo "REAL_CLANG=$REAL_CLANG" >> "$GITHUB_ENV"
+
+          cat > "$RUNNER_TEMP/dopamine-tools/clang" <<'EOF'
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          for arg in "$@"; do
+            case "$arg" in
+              */libchoma.dylib|libchoma.dylib)
+                echo "[ChOma] Adding CoreFoundation framework"
+                exec "$REAL_CLANG" \
+                  "$@" \
+                  -framework CoreFoundation
+                ;;
+            esac
+          done
+
+          exec "$REAL_CLANG" "$@"
+          EOF
+
+          chmod +x "$RUNNER_TEMP/dopamine-tools/clang"
+
+          echo "$RUNNER_TEMP/dopamine-tools" >> "$GITHUB_PATH"
+
+          echo "CoreFoundation linker workaround configured."
 
       - name: Attempt Dopamine compilation
         id: compile
@@ -124,6 +159,10 @@ jobs:
         run: |
           set -o pipefail
 
+          echo "Using clang:"
+          command -v clang
+
+          echo "Starting Dopamine compilation:"
           make 2>&1 | tee ../dopamine-build.log
 
       - name: Save build report
@@ -163,6 +202,14 @@ jobs:
               else
                 echo "[MISSING] archive.h"
               fi
+            fi
+
+            echo
+            echo "CoreFoundation workaround:"
+            if [ -x "$RUNNER_TEMP/dopamine-tools/clang" ]; then
+              echo "[OK] Compiler wrapper installed"
+            else
+              echo "[MISSING] Compiler wrapper"
             fi
 
             echo
