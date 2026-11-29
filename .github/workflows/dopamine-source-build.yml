@@ -1,0 +1,104 @@
+
+name: Dopamine Source Build
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dopamine-build:
+    name: Build Dopamine Source
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Checkout JailRa1n
+        uses: actions/checkout@v4
+
+      - name: Show build environment
+        run: |
+          sw_vers
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          make --version || true
+
+      - name: Clone official Dopamine source
+        run: |
+          git clone \
+            --branch 3.x \
+            --single-branch \
+            --recurse-submodules \
+            https://github.com/opa334/Dopamine.git \
+            dopamine-source
+
+      - name: Inspect Dopamine source
+        working-directory: dopamine-source
+        run: |
+          echo "Dopamine commit:"
+          git rev-parse HEAD
+
+          echo "Repository contents:"
+          ls -la
+
+          echo "Submodules:"
+          git submodule status --recursive
+
+          echo "Makefile:"
+          if [ -f Makefile ]; then
+            cat Makefile
+          else
+            echo "No Makefile found"
+            exit 1
+          fi
+
+      - name: Check build tools
+        run: |
+          for tool in git make clang xcodebuild; do
+            if command -v "$tool" >/dev/null 2>&1; then
+              echo "[OK] $tool"
+            else
+              echo "[MISSING] $tool"
+            fi
+          done
+
+      - name: Attempt Dopamine compilation
+        id: compile
+        continue-on-error: true
+        working-directory: dopamine-source
+        run: |
+          set -o pipefail
+          make 2>&1 | tee ../dopamine-build.log
+
+      - name: Save build report
+        if: always()
+        run: |
+          {
+            echo "Dopamine source build report"
+            echo "============================"
+            echo "Branch: 3.x"
+            echo "Compilation outcome: ${{ steps.compile.outcome }}"
+            echo "Runner: macos-15"
+            echo ""
+            echo "This is a source build test only."
+            echo "No jailbreak was performed."
+            echo "No native JailRa1n engine was integrated."
+          } > dopamine-build-report.txt
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dopamine-source-build-report
+          path: |
+            dopamine-build.log
+            dopamine-build-report.txt
+          if-no-files-found: warn
+
+      - name: Report compilation result
+        if: steps.compile.outcome == 'failure'
+        run: |
+          echo "::error::Dopamine compilation failed."
+          echo "Download the build report for details."
+          exit 1
