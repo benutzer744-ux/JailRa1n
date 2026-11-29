@@ -1,0 +1,92 @@
+
+name: Dopamine Toolchain Check
+
+on:
+  push:
+    branches:
+      - jailrain-3.0-dev
+    paths:
+      - ".github/workflows/dopamine-toolchain-check.yml"
+      - "JailRa1n/**"
+      - "project.yml"
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  toolchain:
+    name: Check iOS Build Toolchain
+    runs-on: macos-15
+
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout JailRa1n
+        uses: actions/checkout@v4
+
+      - name: Show macOS version
+        run: sw_vers
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Show Swift version
+        run: swift --version
+
+      - name: Check required project files
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -f project.yml
+          test -d JailRa1n
+
+          echo "JailRa1n project files found."
+
+      - name: Install XcodeGen
+        run: |
+          brew install xcodegen
+          xcodegen --version
+
+      - name: Generate Xcode project
+        run: xcodegen generate
+
+      - name: Check generated project
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          test -d JailRa1n.xcodeproj
+
+          echo "Xcode project generated."
+
+      - name: Inspect available iOS SDKs
+        run: xcodebuild -showsdks
+
+      - name: Validate iOS build settings
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          xcodebuild \
+            -project JailRa1n.xcodeproj \
+            -scheme JailRa1n \
+            -sdk iphoneos \
+            -showBuildSettings \
+            > build-settings.txt
+
+          grep "IPHONEOS_DEPLOYMENT_TARGET" \
+            build-settings.txt | head -n 1
+
+          grep "SWIFT_VERSION" \
+            build-settings.txt | head -n 1
+
+          echo "iOS build settings checked."
+
+      - name: Toolchain check completed
+        run: |
+          echo "JailRa1n toolchain check passed."
+          echo "Native jailbreak engine not verified."
+          echo "No jailbreak was performed."
