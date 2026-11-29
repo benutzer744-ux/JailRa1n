@@ -175,6 +175,58 @@ jobs:
 
           echo "CoreFoundation workaround configured."
 
+      - name: Inspect trustcache dependency
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          {
+            echo "Trustcache Dependency Investigation"
+            echo "=================================="
+            echo
+
+            echo "Dopamine commit:"
+            git -C dopamine-source rev-parse HEAD
+            echo
+
+            echo "Checking trustcache command:"
+            if command -v trustcache >/dev/null 2>&1; then
+              command -v trustcache
+            else
+              echo "[MISSING] trustcache executable"
+            fi
+            echo
+
+            echo "Searching for trustcache files:"
+            find dopamine-source \
+              -iname '*trustcache*' \
+              -print | head -100
+            echo
+
+            echo "Searching build instructions:"
+            grep -RIn \
+              --include='Makefile' \
+              --include='*.mk' \
+              --include='*.sh' \
+              --include='*.md' \
+              --include='*.yml' \
+              --include='*.yaml' \
+              -E 'trustcache create|trustcache-tool|trustcache-cli|TRUSTCACHE' \
+              dopamine-source \
+              2>/dev/null | head -100 || true
+            echo
+
+            echo "Checking Homebrew installation:"
+            brew list --formula | grep -i trustcache || true
+            echo
+
+            echo "Checking PATH:"
+            echo "$PATH"
+            echo
+
+            echo "Investigation completed."
+          } 2>&1 | tee trustcache-investigation.log
+
       - name: Attempt Dopamine compilation
         id: compile
         continue-on-error: true
@@ -245,6 +297,14 @@ jobs:
             fi
 
             echo
+            echo "trustcache:"
+            if command -v trustcache >/dev/null 2>&1; then
+              echo "[FOUND] Executable available"
+            else
+              echo "[MISSING] Executable not available"
+            fi
+
+            echo
             echo "No jailbreak was performed."
             echo "No iPhone was modified."
             echo "No JailRa1n engine was integrated."
@@ -260,6 +320,7 @@ jobs:
           path: |
             dopamine-build.log
             dopamine-build-report.txt
+            trustcache-investigation.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -268,5 +329,5 @@ jobs:
         shell: bash
         run: |
           echo "::error::Dopamine compilation failed."
-          echo "Check dopamine-build.log for details."
+          echo "Check the uploaded build logs."
           exit 1
