@@ -21,11 +21,9 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-
           sw_vers
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-          make --version || true
 
       - name: Clone official Dopamine source
         shell: bash
@@ -39,67 +37,26 @@ jobs:
             https://github.com/opa334/Dopamine.git \
             dopamine-source
 
-      - name: Inspect Dopamine source
-        working-directory: dopamine-source
+          git -C dopamine-source rev-parse HEAD
+          git -C dopamine-source submodule status --recursive
+
+      - name: Install build dependencies
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Dopamine commit:"
-          git rev-parse HEAD
-
-          echo "Submodules:"
-          git submodule status --recursive
-
-          echo "Repository contents:"
-          ls -la
-
-          echo "Makefile:"
-          test -f Makefile
-          cat Makefile
-
-      - name: Check build tools
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          for tool in git make clang xcodebuild python3; do
-            command -v "$tool"
-          done
-
-      - name: Install Dopamine build dependencies
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          brew install ldid libarchive
+          brew install ldid libarchive openssl@3 make
 
           command -v ldid
+          command -v gmake
 
-          LIBARCHIVE_PREFIX="$(brew --prefix libarchive)"
+          ARCHIVE="$(brew --prefix libarchive)"
+          test -f "$ARCHIVE/include/archive.h"
 
-          test -f "$LIBARCHIVE_PREFIX/include/archive.h"
-          test -f "$LIBARCHIVE_PREFIX/lib/libarchive.dylib"
-
-          echo "Dependencies installed."
-
-      - name: Configure libarchive paths
-        shell: bash
-        run: |
-          set -euo pipefail
-
-          LIBARCHIVE_PREFIX="$(brew --prefix libarchive)"
-
-          echo "CPPFLAGS=-I${LIBARCHIVE_PREFIX}/include" \
-            >> "$GITHUB_ENV"
-
-          echo "CFLAGS=-I${LIBARCHIVE_PREFIX}/include" \
-            >> "$GITHUB_ENV"
-
-          echo "LDFLAGS=-L${LIBARCHIVE_PREFIX}/lib" \
-            >> "$GITHUB_ENV"
-
-          echo "PKG_CONFIG_PATH=${LIBARCHIVE_PREFIX}/lib/pkgconfig" \
+          echo "CPPFLAGS=-I$ARCHIVE/include" >> "$GITHUB_ENV"
+          echo "CFLAGS=-I$ARCHIVE/include" >> "$GITHUB_ENV"
+          echo "LDFLAGS=-L$ARCHIVE/lib" >> "$GITHUB_ENV"
+          echo "PKG_CONFIG_PATH=$ARCHIVE/lib/pkgconfig" \
             >> "$GITHUB_ENV"
 
       - name: Install Theos
@@ -115,43 +72,37 @@ jobs:
             https://github.com/theos/theos.git \
             "$THEOS_DIR"
 
-          echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
-
           test -f "$THEOS_DIR/makefiles/common.mk"
           test -f "$THEOS_DIR/makefiles/tweak.mk"
 
-          echo "Theos installed successfully."
+          echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
 
-      - name: Inspect rootlesshooks requirements
+          echo "Theos installed."
+
+      - name: Inspect rootlesshooks
         shell: bash
         run: |
           set -euo pipefail
 
-          echo "Theos location:"
-          echo "$THEOS"
-
-          echo "Checking Theos Makefiles:"
-          test -f "$THEOS/makefiles/common.mk"
-          test -f "$THEOS/makefiles/tweak.mk"
-
-          echo "Searching for rootlesshooks Makefile:"
           find dopamine-source \
             -path '*/rootlesshooks/Makefile' \
             -print
 
-          echo "Inspection completed."
+          test -f "$THEOS/makefiles/common.mk"
+          test -f "$THEOS/makefiles/tweak.mk"
 
       - name: Configure ChOma CoreFoundation linking
         shell: bash
         run: |
           set -euo pipefail
 
-          mkdir -p "$RUNNER_TEMP/dopamine-tools"
+          TOOL_DIR="$RUNNER_TEMP/dopamine-tools"
+          mkdir -p "$TOOL_DIR"
 
           REAL_CLANG="$(xcrun --find clang)"
           echo "REAL_CLANG=$REAL_CLANG" >> "$GITHUB_ENV"
 
-          cat > "$RUNNER_TEMP/dopamine-tools/clang" <<'EOF'
+          cat > "$TOOL_DIR/clang" <<'EOF'
           #!/usr/bin/env bash
           set -euo pipefail
 
@@ -160,8 +111,7 @@ jobs:
               */libchoma.dylib|libchoma.dylib)
                 echo "[ChOma] Adding CoreFoundation"
                 exec "$REAL_CLANG" \
-                  "$@" \
-                  -framework CoreFoundation
+                  "$@" -framework CoreFoundation
                 ;;
             esac
           done
@@ -169,63 +119,68 @@ jobs:
           exec "$REAL_CLANG" "$@"
           EOF
 
-          chmod +x "$RUNNER_TEMP/dopamine-tools/clang"
+          chmod +x "$TOOL_DIR/clang"
 
-          echo "$RUNNER_TEMP/dopamine-tools" >> "$GITHUB_PATH"
+          echo "$TOOL_DIR" >> "$GITHUB_PATH"
 
-          echo "CoreFoundation workaround configured."
-
-      - name: Inspect trustcache dependency
+      - name: Build official trustcache utility
+        id: trustcache
         shell: bash
         run: |
           set -euo pipefail
 
           {
-            echo "Trustcache Dependency Investigation"
-            echo "=================================="
-            echo
+            echo "Cloning official build dependency"
 
-            echo "Dopamine commit:"
-            git -C dopamine-source rev-parse HEAD
-            echo
+            git clone \
+              https://github.com/CRKatri/trustcache.git \
+              "$RUNNER_TEMP/trustcache-source"
 
-            echo "Checking trustcache command:"
-            if command -v trustcache >/dev/null 2>&1; then
-              command -v trustcache
-            else
-              echo "[MISSING] trustcache executable"
-            fi
-            echo
+            cd "$RUNNER_TEMP/trustcache-source"
 
-            echo "Searching for trustcache files:"
-            find dopamine-source \
-              -iname '*trustcache*' \
-              -print | head -100
-            echo
+            echo "Trustcache commit:"
+            git rev-parse HEAD
 
-            echo "Searching build instructions:"
-            grep -RIn \
-              --include='Makefile' \
-              --include='*.mk' \
-              --include='*.sh' \
-              --include='*.md' \
-              --include='*.yml' \
-              --include='*.yaml' \
-              -E 'trustcache create|trustcache-tool|trustcache-cli|TRUSTCACHE' \
-              dopamine-source \
-              2>/dev/null | head -100 || true
-            echo
+            OPENSSL_PREFIX="$(brew --prefix openssl@3)"
 
-            echo "Checking Homebrew installation:"
-            brew list --formula | grep -i trustcache || true
-            echo
+            export CFLAGS="${CFLAGS:-} -I${OPENSSL_PREFIX}/include -arch arm64"
+            export LDFLAGS="${LDFLAGS:-} -L${OPENSSL_PREFIX}/lib -arch arm64"
 
-            echo "Checking PATH:"
-            echo "$PATH"
-            echo
+            echo "Building trustcache:"
+            gmake -j2 OPENSSL=1
 
-            echo "Investigation completed."
-          } 2>&1 | tee trustcache-investigation.log
+            test -f trustcache
+            chmod +x trustcache
+
+            mkdir -p "$RUNNER_TEMP/dopamine-tools"
+            cp trustcache \
+              "$RUNNER_TEMP/dopamine-tools/trustcache"
+
+            echo "Checking trustcache:"
+            command -v trustcache
+            file "$RUNNER_TEMP/dopamine-tools/trustcache"
+
+            echo "Trustcache build completed."
+          } 2>&1 | tee "$GITHUB_WORKSPACE/trustcache-build.log"
+
+      - name: Verify trustcache availability
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          echo "PATH:"
+          echo "$PATH"
+
+          echo "trustcache executable:"
+          command -v trustcache
+
+          test -x "$(command -v trustcache)"
+
+          echo "Dopamine trustcache instructions:"
+          grep -n "trustcache" \
+            dopamine-source/BaseBin/Makefile || true
+
+          echo "Trustcache is ready for build test."
 
       - name: Attempt Dopamine compilation
         id: compile
@@ -235,10 +190,11 @@ jobs:
         run: |
           set -o pipefail
 
-          echo "Dopamine build starting..."
+          echo "Starting Dopamine build"
           echo "THEOS=$THEOS"
+          echo "trustcache=$(command -v trustcache)"
 
-          make 2>&1 | tee ../dopamine-build.log
+          gmake 2>&1 | tee ../dopamine-build.log
 
       - name: Save build report
         if: always()
@@ -251,6 +207,7 @@ jobs:
             echo "Branch: 3.x"
             echo "Runner: macos-15"
             echo "Compilation outcome: ${{ steps.compile.outcome }}"
+            echo "Trustcache step: ${{ steps.trustcache.outcome }}"
             echo
 
             if [ -d dopamine-source/.git ]; then
@@ -259,49 +216,23 @@ jobs:
             fi
 
             echo
-            echo "ldid:"
-            if command -v ldid >/dev/null 2>&1; then
-              echo "[OK] Installed"
-            else
-              echo "[MISSING]"
-            fi
+            echo "Tool availability:"
 
-            echo
-            echo "libarchive:"
-            if command -v brew >/dev/null 2>&1; then
-              PREFIX="$(brew --prefix libarchive 2>/dev/null || true)"
-
-              if [ -f "$PREFIX/include/archive.h" ]; then
-                echo "[OK] archive.h found"
+            for tool in ldid gmake trustcache; do
+              if command -v "$tool" >/dev/null 2>&1; then
+                echo "[OK] $tool"
               else
-                echo "[MISSING] archive.h"
+                echo "[MISSING] $tool"
               fi
-            fi
+            done
 
             echo
             echo "Theos:"
             if [ -n "${THEOS:-}" ] && \
-               [ -f "$THEOS/makefiles/common.mk" ] && \
-               [ -f "$THEOS/makefiles/tweak.mk" ]; then
-              echo "[OK] Theos Makefiles found"
+               [ -f "$THEOS/makefiles/common.mk" ]; then
+              echo "[OK] Theos"
             else
-              echo "[MISSING] Theos Makefiles"
-            fi
-
-            echo
-            echo "CoreFoundation workaround:"
-            if [ -x "$RUNNER_TEMP/dopamine-tools/clang" ]; then
-              echo "[OK] Compiler wrapper installed"
-            else
-              echo "[MISSING] Compiler wrapper"
-            fi
-
-            echo
-            echo "trustcache:"
-            if command -v trustcache >/dev/null 2>&1; then
-              echo "[FOUND] Executable available"
-            else
-              echo "[MISSING] Executable not available"
+              echo "[MISSING] Theos"
             fi
 
             echo
@@ -320,7 +251,7 @@ jobs:
           path: |
             dopamine-build.log
             dopamine-build-report.txt
-            trustcache-investigation.log
+            trustcache-build.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -329,5 +260,4 @@ jobs:
         shell: bash
         run: |
           echo "::error::Dopamine compilation failed."
-          echo "Check the uploaded build logs."
           exit 1
