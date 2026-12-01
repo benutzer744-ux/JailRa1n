@@ -11,7 +11,7 @@ jobs:
   dopamine-build:
     name: Build Dopamine 3.x
     runs-on: macos-15
-    timeout-minutes: 75
+    timeout-minutes: 90
 
     defaults:
       run:
@@ -24,30 +24,30 @@ jobs:
       - name: Show environment
         run: |
           set -euo pipefail
-
           sw_vers
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
-
-          echo "Architecture:"
           uname -m
 
-      - name: Clone Dopamine
+      - name: Clone pinned Dopamine source
         run: |
           set -euo pipefail
 
           git clone \
-            --branch 3.x \
-            --single-branch \
             --recurse-submodules \
             https://github.com/opa334/Dopamine.git \
             dopamine-source
 
-          git -C dopamine-source rev-parse HEAD \
-            | tee dopamine-commit.txt
+          cd dopamine-source
 
-          git -C dopamine-source \
-            submodule status --recursive
+          git checkout \
+            5b1d2c1c3bf54dd8e3641d29c60cd3a0c13cde88
+
+          git submodule update \
+            --init --recursive
+
+          git rev-parse HEAD \
+            | tee ../dopamine-commit.txt
 
       - name: Install build dependencies
         run: |
@@ -59,34 +59,19 @@ jobs:
             openssl@3 \
             make \
             dpkg \
-            pkg-config
-
-          echo "Checking installed tools:"
+            pkg-config \
+            zstd
 
           for tool in \
-            git \
-            clang \
-            xcodebuild \
-            python3 \
-            ldid \
-            gmake \
-            dpkg-deb \
-            pkg-config; do
-
-            if command -v "$tool" >/dev/null 2>&1; then
-              echo "[OK] $tool"
-            else
-              echo "[MISSING] $tool"
-              exit 1
-            fi
-
+            git clang xcodebuild python3 \
+            ldid gmake dpkg-deb \
+            pkg-config zstd; do
+            command -v "$tool"
           done
 
           ARCHIVE="$(brew --prefix libarchive)"
-          OPENSSL="$(brew --prefix openssl@3)"
 
           test -f "$ARCHIVE/include/archive.h"
-          test -f "$OPENSSL/include/openssl/ssl.h"
 
           {
             echo "CPPFLAGS=-I${ARCHIVE}/include"
@@ -94,8 +79,6 @@ jobs:
             echo "LDFLAGS=-L${ARCHIVE}/lib"
             echo "PKG_CONFIG_PATH=${ARCHIVE}/lib/pkgconfig"
           } >> "$GITHUB_ENV"
-
-          echo "Dependencies verified."
 
       - name: Install Theos
         run: |
@@ -113,8 +96,6 @@ jobs:
           test -f "$THEOS_DIR/makefiles/tweak.mk"
 
           echo "THEOS=$THEOS_DIR" >> "$GITHUB_ENV"
-
-          echo "Theos ready."
 
       - name: Configure CoreFoundation workaround
         run: |
@@ -144,7 +125,6 @@ jobs:
           EOF
 
           chmod +x "$TOOL_DIR/clang"
-
           echo "$TOOL_DIR" >> "$GITHUB_PATH"
 
       - name: Build trustcache utility
@@ -159,9 +139,6 @@ jobs:
 
             cd "$RUNNER_TEMP/trustcache-source"
 
-            echo "Trustcache source commit:"
-            git rev-parse HEAD
-
             OPENSSL="$(brew --prefix openssl@3)"
 
             export CFLAGS="-I${OPENSSL}/include -arch arm64"
@@ -174,14 +151,59 @@ jobs:
             install -m 755 trustcache \
               "$RUNNER_TEMP/dopamine-tools/trustcache"
 
-            echo "Trustcache built successfully."
-          } 2>&1 | tee "$GITHUB_WORKSPACE/trustcache-build.log"
+            echo "trustcache compiled successfully"
+          } 2>&1 | tee \
+            "$GITHUB_WORKSPACE/trustcache-build.log"
 
-      - name: Verify build tools
+      - name: Download official bootstrap resources
+        id: bootstrap
         run: |
           set -euo pipefail
 
-          echo "Checking required tools:"
+          RESOURCE_DIR="$GITHUB_WORKSPACE/dopamine-source/Application/Dopamine/Resources"
+
+          {
+            echo "Checking bootstrap download script"
+
+            SCRIPT="$RESOURCE_DIR/download_bootstraps.sh"
+
+            if [ ! -f "$SCRIPT" ]; then
+              echo "Bootstrap script not found."
+              echo "Searching repository:"
+              find dopamine-source \
+                -name 'download_bootstraps.sh' \
+                -print
+              exit 1
+            fi
+
+            echo "Bootstrap download script:"
+            cat "$SCRIPT"
+
+            echo "Downloading official resources:"
+            cd "$RESOURCE_DIR"
+            bash ./download_bootstraps.sh
+
+            echo "Checking required archives:"
+
+            for name in \
+              bootstrap_1800.tar.zst \
+              bootstrap_1900.tar.zst; do
+
+              test -s "$name"
+
+              echo "Checking archive: $name"
+              zstd -t "$name"
+
+              shasum -a 256 "$name"
+              ls -lh "$name"
+            done
+
+            echo "Bootstrap resources verified."
+          } 2>&1 | tee bootstrap-download.log
+
+      - name: Verify prerequisites
+        run: |
+          set -euo pipefail
 
           for tool in \
             ldid \
@@ -189,23 +211,19 @@ jobs:
             dpkg-deb \
             trustcache \
             clang; do
-
             command -v "$tool"
           done
 
-          echo "Checking Theos:"
           test -f "$THEOS/makefiles/common.mk"
           test -f "$THEOS/makefiles/tweak.mk"
 
-          echo "Checking Dopamine:"
-          test -f dopamine-source/Makefile
-          test -f dopamine-source/BaseBin/Makefile
+          test -s \
+            dopamine-source/Application/Dopamine/Resources/bootstrap_1800.tar.zst
 
-          echo "Checking libarchive:"
-          ARCHIVE="$(brew --prefix libarchive)"
-          test -f "$ARCHIVE/include/archive.h"
+          test -s \
+            dopamine-source/Application/Dopamine/Resources/bootstrap_1900.tar.zst
 
-          echo "All known prerequisites verified."
+          echo "Known prerequisites verified."
 
       - name: Build Dopamine
         id: compile
@@ -223,8 +241,8 @@ jobs:
         if: always()
         run: |
           {
-            echo "Generated build files"
-            echo "====================="
+            echo "Generated Dopamine files"
+            echo "========================"
 
             if [ -d dopamine-source ]; then
               find dopamine-source \
@@ -243,30 +261,19 @@ jobs:
         if: always()
         run: |
           {
-            echo "Dopamine Source Build Report"
-            echo "============================"
+            echo "Dopamine Build Report"
+            echo "====================="
             echo
-            echo "Repository: opa334/Dopamine"
-            echo "Requested branch: 3.x"
-            echo "Runner: macos-15"
+            echo "Source: opa334/Dopamine"
+            echo "Pinned commit:"
+            echo "5b1d2c1c3bf54dd8e3641d29c60cd3a0c13cde88"
+            echo
+            echo "Bootstrap step: ${{ steps.bootstrap.outcome }}"
+            echo "Trustcache step: ${{ steps.trustcache.outcome }}"
             echo "Compilation: ${{ steps.compile.outcome }}"
-            echo "Trustcache: ${{ steps.trustcache.outcome }}"
             echo
 
-            if [ -d dopamine-source/.git ]; then
-              echo "Dopamine commit:"
-              git -C dopamine-source rev-parse HEAD
-            fi
-
-            echo
-            echo "Build tools:"
-
-            for tool in \
-              ldid \
-              gmake \
-              dpkg-deb \
-              trustcache; do
-
+            for tool in ldid gmake dpkg-deb trustcache; do
               if command -v "$tool" >/dev/null 2>&1; then
                 echo "[OK] $tool"
               else
@@ -275,20 +282,9 @@ jobs:
             done
 
             echo
-            echo "Theos:"
-
-            if [ -n "${THEOS:-}" ] && \
-               [ -f "$THEOS/makefiles/common.mk" ]; then
-              echo "[OK] Theos"
-            else
-              echo "[MISSING] Theos"
-            fi
-
-            echo
             echo "No jailbreak was performed."
             echo "No iPhone was modified."
             echo "No JailRa1n engine was integrated."
-
           } > dopamine-build-report.txt
 
           cat dopamine-build-report.txt
@@ -303,6 +299,7 @@ jobs:
             dopamine-build-report.txt
             dopamine-commit.txt
             trustcache-build.log
+            bootstrap-download.log
             generated-files.txt
           if-no-files-found: warn
           retention-days: 14
@@ -311,10 +308,10 @@ jobs:
         if: always()
         run: |
           if [ "${{ steps.compile.outcome }}" != "success" ]; then
-            echo "::error::Dopamine build did not succeed."
+            echo "::error::Dopamine build incomplete."
             echo "Download dopamine-build-diagnostics."
             exit 1
           fi
 
           echo "Dopamine make command succeeded."
-          echo "Review generated files before using them."
+          echo "Review generated files before use."
