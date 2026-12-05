@@ -1,16 +1,16 @@
-# JailRa1n 0.1
+# JailRa1n 3.0 — UI & Diagnostics Beta
 
-SwiftUI user-interface prototype for iPhone. Target concept: iOS 27.0.1 untethered jailbreak. **No jailbreak engine, exploit, persistence mechanism or security bypass is included.** The Jailbreak button is disabled.
+SwiftUI app for device diagnostics and a future jailbreak-engine interface.
+This project does **not** include an exploit, an integrated jailbreak engine, or a bootstrap installer. The jailbreak action remains disabled.
 
-## Included
-- Dark/neon-green interface and 1024×1024 neon droplet AppIcon
-- Current iOS version, device name, and hardware identifier (e.g. `iPhone16,1`)
-- Settings page with working persistent neon-glow toggle
-- Explicit unavailable engine status
+## Preserved from JailRa1n 2.3
+- Languages: German, English, Spanish (persistent selection)
+- Accent colors: neon green (default), blue, purple, red, pink (persistent selection)
+- Black background, animated live terminal, device checks, settings and diagnostics
+- iPhone X model identifiers and iOS 16.7.15 / 16.7.16 target-profile detection
 
 ## Build
-This archive contains an XcodeGen project specification (`project.yml`) and all source/assets. On a Mac with Xcode and XcodeGen installed, run `xcodegen generate` in this folder, then open `JailRa1n.xcodeproj`, select your Apple development team and unique bundle identifier, and build for a connected iPhone. Alternatively import the Swift files and asset catalog into a new Xcode iOS App project.
+GitHub Actions workflow `.github/workflows/build.yml` builds an unsigned iOS app and packages `JailRa1n.ipa`. The IPA is **not guaranteed installable** through TrollStore without appropriate signing and entitlement validation. A successful build does not prove device compatibility or jailbreak functionality.
 
-**iPhone-only limitation:** iOS does not natively compile/sign this Xcode project. A Mac or trusted remote macOS build/signing environment is required to produce an installable IPA. Do not upload Apple ID passwords or signing certificates to unknown services.
-
-**Compatibility:** Deployment target is iOS 17.0+ for the UI. This does not mean a jailbreak exists for those versions. The iOS 27.0.1 target label is aspirational and is not an actual compatibility check.
+## Status
+This beta updates the UI version to 3.0 while preserving existing behavior. The Dopamine build workflow produces separate upstream Dopamine packages; it does not integrate Dopamine into JailRa1n. Engine integration and device testing remain pending.
