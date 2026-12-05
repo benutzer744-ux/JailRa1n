@@ -125,6 +125,7 @@ jobs:
           EOF
 
           chmod +x "$TOOL_DIR/clang"
+
           echo "$TOOL_DIR" >> "$GITHUB_PATH"
 
       - name: Configure IPA signing compatibility
@@ -173,8 +174,6 @@ jobs:
           chmod +x "$TOOL_DIR/ldid"
 
           echo "$TOOL_DIR" >> "$GITHUB_PATH"
-
-          echo "Signing compatibility configured."
 
       - name: Build trustcache utility
         id: trustcache
@@ -273,31 +272,23 @@ jobs:
           {
             echo "Dopamine Signing Diagnostics"
             echo "============================"
-            echo
 
             APP="dopamine-source/Application/build/Build/Products/Debug-iphoneos/Dopamine.app"
 
             if [ -d "$APP" ]; then
               echo "App bundle exists."
 
-              echo
-              echo "Executable:"
               file "$APP/Dopamine" || true
 
-              echo
-              echo "Code signature:"
-              codesign -dv --verbose=2 "$APP" || true
+              codesign -dv \
+                --verbose=2 "$APP" || true
 
-              echo
-              echo "Signature verification:"
               codesign --verify \
                 --deep \
                 --strict \
                 --verbose=2 \
                 "$APP" || true
 
-              echo
-              echo "Executable entitlements:"
               codesign -d \
                 --entitlements :- \
                 "$APP/Dopamine" || true
@@ -307,6 +298,7 @@ jobs:
 
             echo
             echo "IPA candidates:"
+
             find dopamine-source \
               -type f \
               -name '*.ipa' \
@@ -315,6 +307,53 @@ jobs:
           } > signing-diagnostics.log 2>&1
 
           cat signing-diagnostics.log
+
+      - name: Verify generated IPA and TIPA
+        id: packages
+        if: steps.compile.outcome == 'success'
+        run: |
+          set -euo pipefail
+
+          APP_DIR="dopamine-source/Application"
+
+          IPA="$APP_DIR/Dopamine.ipa"
+          TIPA="$APP_DIR/Dopamine.tipa"
+
+          test -s "$IPA"
+          test -s "$TIPA"
+
+          echo "Checking IPA structure:"
+          unzip -t "$IPA" > ipa-validation.log
+
+          unzip -Z -1 "$IPA" \
+            | grep -q '^Payload/Dopamine.app/'
+
+          echo "Checking TIPA structure:"
+          unzip -t "$TIPA" > tipa-validation.log
+
+          unzip -Z -1 "$TIPA" \
+            | grep -q '^Payload/Dopamine.app/'
+
+          echo "Package sizes:"
+          ls -lh "$IPA" "$TIPA"
+
+          echo "SHA-256 checksums:"
+          shasum -a 256 "$IPA" "$TIPA" \
+            | tee package-checksums.txt
+
+          echo "Both packages passed ZIP checks."
+
+      - name: Upload Dopamine IPA and TIPA
+        if: steps.packages.outcome == 'success'
+        uses: actions/upload-artifact@v4
+        with:
+          name: dopamine-build-packages
+          path: |
+            dopamine-source/Application/Dopamine.ipa
+            dopamine-source/Application/Dopamine.tipa
+            package-checksums.txt
+          if-no-files-found: error
+          retention-days: 14
 
       - name: Inspect generated files
         if: always()
@@ -351,6 +390,7 @@ jobs:
             echo "Bootstrap: ${{ steps.bootstrap.outcome }}"
             echo "Trustcache: ${{ steps.trustcache.outcome }}"
             echo "Build: ${{ steps.compile.outcome }}"
+            echo "Packages: ${{ steps.packages.outcome }}"
             echo
             echo "No jailbreak was performed."
             echo "No iPhone was modified."
@@ -372,6 +412,9 @@ jobs:
             bootstrap-download.log
             signing-diagnostics.log
             generated-files.txt
+            ipa-validation.log
+            tipa-validation.log
+            package-checksums.txt
           if-no-files-found: warn
           retention-days: 14
 
@@ -383,5 +426,10 @@ jobs:
             exit 1
           fi
 
-          echo "Dopamine make command succeeded."
-          echo "Check signing diagnostics before installation."
+          if [ "${{ steps.packages.outcome }}" != "success" ]; then
+            echo "::error::IPA/TIPA validation failed."
+            exit 1
+          fi
+
+          echo "Dopamine build and packaging succeeded."
+          echo "Device compatibility remains unverified."
