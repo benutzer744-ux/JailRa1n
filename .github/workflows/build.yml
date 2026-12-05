@@ -7,6 +7,9 @@ on:
       - main
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build:
     runs-on: macos-latest
@@ -77,3 +80,14 @@ jobs:
           path: output/JailRa1n.ipa
           if-no-files-found: error
           retention-days: 14
+
+      - name: Publish GitHub pre-release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="build-${{ github.run_number }}"
+          gh release create "$TAG" output/JailRa1n.ipa \
+            --title "JailRa1n Build #${{ github.run_number }}" \
+            --notes "Automatischer IPA-Build aus Commit ${{ github.sha }}.\n\nHinweis: Die Dopamine-Jailbreak-Engine ist nicht integriert. Die IPA wurde ohne Code-Signierung gebaut." \
+            --target "${{ github.sha }}" \
+            --prerelease
