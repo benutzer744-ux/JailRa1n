@@ -2,13 +2,14 @@ import SwiftUI
 import UIKit
 import Darwin
 
-// JailRa1n 3.1: device / iOS target detection only.
+// JailRa1n 3.2: device / iOS target detection only.
 // No jailbreak exploit, Dopamine engine, or bootstrap installer is included.
 struct ContentView: View {
     @AppStorage("jrAccentColor") private var accentName = "green"
     @AppStorage("jrLanguage") private var language = "de"
 
     @State private var deviceID = "..."
+    @State private var jailbreakEvidence = false
     @State private var osVersion = UIDevice.current.systemVersion
     @State private var terminalLines: [String] = []
     @State private var shownLines = 0
@@ -70,7 +71,7 @@ struct ContentView: View {
         let software = isTargetIOS
             ? tr("Ziel-iOS: erkannt", "Target iOS: detected", "iOS objetivo: detectado")
             : tr("Ziel-iOS: nicht erkannt", "Target iOS: not detected", "iOS objetivo: no detectado")
-        return "JailRa1n 3.1\n\n" +
+        return "JailRa1n 3.2\n\n" +
             "\(hardware)\n\(software)\n" +
             "\(tr("Zielprofil", "Target profile", "Perfil objetivo")): \(targetStatus)\n\n" +
             tr("Dopamine-App: nicht überprüft", "Dopamine app: not verified", "App Dopamine: sin verificar") + "\n" +
@@ -107,7 +108,7 @@ struct ContentView: View {
                         .font(.system(size: 37, weight: .bold, design: .rounded))
                         .minimumScaleFactor(0.75)
                         .lineLimit(1)
-                    Text("VERSION 3.1 · JAILBREAK CONTROL CENTER")
+                    Text("VERSION 3.2 · JAILBREAK CONTROL CENTER")
                         .font(.system(size: 10, design: .monospaced))
                         .multilineTextAlignment(.center)
                 }
@@ -121,6 +122,7 @@ struct ContentView: View {
                     infoRow(tr("App-Status", "App status", "Estado de app"), tr("Bereit", "Ready", "Lista"), highlight: neon)
                     infoRow(tr("Zielprüfung", "Target check", "Comprobación"), targetStatus, highlight: isTargetCombination ? neon : .orange)
                     infoRow(tr("Jailbreak-Engine", "Jailbreak engine", "Motor de jailbreak"), tr("Nicht verbunden", "Not connected", "Sin conexión"), highlight: .orange)
+                    infoRow(tr("Jailbreak-Status", "Jailbreak status", "Estado del jailbreak"), jailbreakEvidence ? tr("Hinweise gefunden", "Indicators found", "Indicios detectados") : tr("Nicht bestätigt", "Not confirmed", "Sin confirmar"), highlight: jailbreakEvidence ? neon : .orange)
                 }
                 .padding(18)
                 .background(panel, in: RoundedRectangle(cornerRadius: 20))
@@ -168,7 +170,7 @@ struct ContentView: View {
                     actionButton("Bootstrap", icon: "shippingbox") { showBootstrap = true }
                     actionButton(tr("Einstellungen", "Settings", "Ajustes"), icon: "gearshape") { showSettings = true }
                 }
-                Text("JailRa1n 3.1 · Engine Diagnostics")
+                Text("JailRa1n 3.2 · Engine Diagnostics")
                     .font(.caption2)
                     .foregroundStyle(neon.opacity(0.7))
                     .padding(.bottom, 20)
@@ -248,7 +250,7 @@ struct ContentView: View {
                     Divider().overlay(neon.opacity(0.35))
                     Text(tr("Diagnosemodus: Nur Lesen", "Diagnostics mode: Read only", "Modo diagnóstico: Solo lectura"))
                     Text(tr("Native Engine: Nicht verbunden", "Native engine: Not connected", "Motor nativo: Sin conexión"))
-                    Text("JailRa1n 3.1")
+                    Text("JailRa1n 3.2")
                 }
                 .font(.system(size: 14, design: .monospaced))
                 .foregroundStyle(.gray)
@@ -358,6 +360,11 @@ struct ContentView: View {
             String(decoding: bytes.prefix(while: { $0 != 0 }), as: UTF8.self)
         }
         osVersion = UIDevice.current.systemVersion
+        // Read-only heuristic: the rootless jailbreak prefix is commonly /var/jb.
+        // A sandboxed app may not be able to see it. Presence alone does not
+        // prove that Dopamine specifically is installed or that all services work.
+        var jbInfo = stat()
+        jailbreakEvidence = lstat("/var/jb", &jbInfo) == 0
 
         let hardwareLine = isIPhoneX ? "[OK] IPHONE X TARGET DETECTED" : "[INFO] NOT AN IPHONE X TARGET"
         let iosLine = isTargetIOS ? "[OK] IOS TARGET VERSION DETECTED" : "[INFO] IOS OUTSIDE TARGET VERSIONS"
@@ -365,7 +372,7 @@ struct ContentView: View {
             ? "[OK] DEVICE + IOS MATCH TARGET PROFILE"
             : "[INFO] TARGET PROFILE NOT MATCHED"
         terminalLines = [
-            "> BOOTING JAILRA1N 3.1...",
+            "> BOOTING JAILRA1N 3.2...",
             "[OK] DEVICE: \(deviceID)",
             "[OK] IOS: \(osVersion)",
             hardwareLine,
@@ -373,8 +380,10 @@ struct ContentView: View {
             combinedLine,
             "[INFO] ENGINE BRIDGE: NOT CONNECTED",
             "[INFO] SIGNING / ENTITLEMENTS: NOT VERIFIED",
-            "[INFO] ACTIVE JAILBREAK: NOT VERIFIED",
-            "[INFO] DOPAMINE NOT VERIFIED",
+            jailbreakEvidence
+                ? "[OK] ROOTLESS JAILBREAK INDICATOR: /var/jb VISIBLE"
+                : "[INFO] ROOTLESS JAILBREAK INDICATOR: NOT VISIBLE (SANDBOX MAY RESTRICT)",
+            "[INFO] DOPAMINE IDENTITY: NOT VERIFIED",
             "[WARN] JAILBREAK ENGINE NOT CONNECTED",
             "[SAFE] NO SYSTEM CHANGES"
         ]
